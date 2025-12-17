@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Magical Tree - Sophisticated Heart</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { margin: 0; overflow: hidden; background: radial-gradient(circle at center, #0a0a2a 0%, #000000 100%); font-family: 'Segoe UI', sans-serif; }
+        #canvas-container { width: 100%; height: 100vh; display: block; }
+        #ui-layer { position: absolute; bottom: 40px; width: 100%; text-align: center; pointer-events: none; z-index: 100; }
+        button {
+            pointer-events: auto; cursor: pointer; background: linear-gradient(135deg, #d32f2f, #8b0000); 
+            color: #FFF; border: 2px solid #FFD700; padding: 15px 50px; border-radius: 50px; 
+            font-weight: 700; font-size: 18px; text-transform: uppercase; letter-spacing: 1px;
+            box-shadow: 0 0 30px rgba(255, 0, 0, 0.5); transition: transform 0.2s; animation: pulse 2s infinite;
+        }
+        button:hover { transform: scale(1.05); background: linear-gradient(135deg, #ff1a1a, #cc0000); }
+        @keyframes pulse { 0% { box-shadow: 0 0 20px rgba(255, 0, 0, 0.5); } 50% { box-shadow: 0 0 40px rgba(255, 0, 0, 0.8); } 100% { box-shadow: 0 0 20px rgba(255, 0, 0, 0.5); } }
+        #camera-preview {
+            position: absolute; top: 20px; right: 20px; width: 140px; height: 105px;
+            border: 2px solid rgba(255, 215, 0, 0.5); transform: scaleX(-1); opacity: 0.7; border-radius: 10px;
+        }
+        #copyright { position: absolute; bottom: 10px; right: 20px; color: rgba(255, 255, 255, 0.4); font-size: 12px; pointer-events: none; }
+    </style>
+</head>
+<body>
+    <div id="ui-layer">
+        <button id="btnStart" onclick="startSystem()">  START MAGIC 🌙  </button>
+    </div>
+
+    <div id="copyright">© by huuduc | Heart for hathuwely</div>
+    <div id="canvas-container"></div>
+    <video class="input_video" style="display:none"></video>
+    <canvas id="camera-preview"></canvas>
+
+    <script>
+        const MUSIC_URL = "./audio.mp3"; 
+        let bgMusic = new Audio(MUSIC_URL);
+        bgMusic.loop = true; bgMusic.volume = 1.0;
+
+        const loader = new THREE.TextureLoader();
+        
+        // --- ĐÃ THÊM image11.jpeg VÀO DANH SÁCH ---
+        const photoFiles = [
+            './image1.jpeg', './image2.jpeg', './image3.jpeg', './image4.jpeg', './image5.jpeg',
+            './image6.jpeg', './image7.jpeg', './image8.jpeg', './image9.jpeg', './image10.jpeg',
+            './image11.jpeg' 
+        ];
+        
+        const photoTextures = [];
+        photoFiles.forEach((f, i) => {
+            photoTextures[i] = loader.load(f);
+            photoTextures[i].encoding = THREE.sRGBEncoding;
+        });
+
+        function createSparkleTexture(colorHex, isStar) {
+            const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 64; 
+            const ctx = canvas.getContext('2d'); const cx = 32, cy = 32;
+            const gradient = ctx.createRadialGradient(cx, cy, 1, cx, cy, 30);
+            gradient.addColorStop(0, '#FFFFFF'); 
+            gradient.addColorStop(0.1, colorHex);
+            gradient.addColorStop(0.5, 'rgba(0,0,0,0.5)'); 
+            gradient.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = gradient; ctx.fillRect(0,0,64,64);
+            if (isStar) {
+                ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 2; ctx.shadowColor = colorHex; ctx.shadowBlur = 10;
+                ctx.beginPath(); ctx.moveTo(cx, cy-14); ctx.lineTo(cx, cy+14); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(cx-14, cy); ctx.lineTo(cx+14, cy); ctx.stroke();
+            }
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        const textures = {
+            green: createSparkleTexture('#025939', true), 
+            red: createSparkleTexture('#C70039', true),
+            snow: createSparkleTexture('#FFFFFF', false),
+            starGlow: createSparkleTexture('#FFD700', false) 
+        };
+
+        const CONFIG = {
+            greenCount: 2000, 
+            redCount: 500,    
+            snowCount: 400,   
+            explodeRadius: 90, photoOrbitRadius: 35, treeHeight: 85, treeBaseRadius: 45
+        };
+
+        let scene, camera, renderer;
+        let groupGreen, groupRed, groupSnow;
+        let photoMeshes = [];    
+        let titleMesh, starMesh, loveMesh;
+        
+        let state = 'TREE'; 
+        let selectedIndex = 0;
+        let handX = 0.5;
+        let targetRotY = 0; 
+
+        function init3D() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x080820, 0.002);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 1000);
+            camera.position.z = 130; 
+
+            renderer = new THREE.WebGLRenderer({ 
+                antialias: false, 
+                alpha: true,
+                powerPreference: "high-performance" 
+            });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); 
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            container.appendChild(renderer.domElement);
+
+            groupGreen = createParticleSystem('green', CONFIG.greenCount, 3.0); 
+            groupRed = createParticleSystem('red', CONFIG.redCount, 4.2);
+            groupSnow = createSnowSystem();
+
+            createPhotos();
+            createDecorations();
+            animate();
+        }
+
+        function createParticleSystem(type, count, size) {
+            const pPositions = [], pExplodeTargets = [], pTreeTargets = [], pHeartTargets = [], sizes = [];
+            const twinkles = [], driftOffsets = [], driftSpeeds = [];
+            
+            for(let i=0; i<count; i++) {
+                const hRatio = Math.pow(Math.random(), 0.9); 
+                const h = hRatio * CONFIG.treeHeight; const y = h - CONFIG.treeHeight / 2;
+                const spiralAngle = i * 0.1 + h * 0.2;
+                const baseConeR = Math.pow(1 - hRatio, 0.8) * CONFIG.treeBaseRadius;
+                const branchBulge = Math.abs(Math.sin(h * 0.25)); 
+                const layerMultiplier = (type === 'green') ? (0.7 + 0.3 * branchBulge) : (0.85 + 0.15 * Math.random()); 
+                const maxLayerR = baseConeR * layerMultiplier;
+                const r = maxLayerR * Math.sqrt(Math.random());
+                const jitter = 1.5;
+                pTreeTargets.push(r * Math.cos(spiralAngle) + (Math.random() - 0.5) * jitter, y + (Math.random() - 0.5) * jitter, r * Math.sin(spiralAngle) + (Math.random() - 0.5) * jitter);
+
+                const u = Math.random(), v = Math.random(); const theta = 2 * Math.PI * u, phi = Math.acos(2 * v - 1);
+                const rEx = CONFIG.explodeRadius * Math.cbrt(Math.random());
+                pExplodeTargets.push(rEx * Math.sin(phi) * Math.cos(theta), rEx * Math.sin(phi) * Math.sin(theta), rEx * Math.cos(phi));
+
+                const tHeart = Math.random() * Math.PI * 2;
+                let hx = 16 * Math.pow(Math.sin(tHeart), 3), hy = 13 * Math.cos(tHeart) - 5 * Math.cos(2*tHeart) - 2 * Math.cos(3*tHeart) - Math.cos(4*tHeart);
+                let hz = (Math.random() - 0.5) * 12; const rFill = Math.pow(Math.random(), 0.8);
+                pHeartTargets.push(hx * rFill * 2.8, hy * rFill * 2.8 + 5, hz * rFill * 2.8); 
+
+                pPositions.push(pTreeTargets[i*3], pTreeTargets[i*3+1], pTreeTargets[i*3+2]);
+                sizes.push(size * (0.6 + Math.random() * 0.8));
+                twinkles.push(Math.random() * Math.PI * 2);
+                driftOffsets.push(Math.random() * Math.PI * 2, Math.random() * Math.PI * 2, Math.random() * Math.PI * 2);
+                driftSpeeds.push(0.5 + Math.random() * 1.5);
+            }
+
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pPositions, 3));
+            geo.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
+            
+            const colors = new Float32Array(count * 3);
+            const baseColor = new THREE.Color(type === 'green' ? 0x025939 : 0xC70039);
+            for(let i=0; i<count; i++) { colors[i*3] = baseColor.r; colors[i*3+1] = baseColor.g; colors[i*3+2] = baseColor.b; }
+            geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            
+            geo.userData = { 
+                tree: pTreeTargets, explode: pExplodeTargets, heart: pHeartTargets, 
+                twinkles: twinkles, driftOffsets: driftOffsets, driftSpeeds: driftSpeeds,
+                baseColor: baseColor, baseSize: size, type: type 
+            };
+
+            const mat = new THREE.PointsMaterial({
+                size: size, map: textures[type], transparent: true, opacity: 1.0,
+                vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
+            });
+            const points = new THREE.Points(geo, mat);
+            scene.add(points); return points;
+        }
+
+        function createSnowSystem() {
+            const positions = [], velocities = [];
+            for(let i=0; i<CONFIG.snowCount; i++) {
+                positions.push((Math.random()-0.5)*350, (Math.random()-0.5)*350, (Math.random()-0.5)*350);
+                velocities.push(0.3 + Math.random() * 0.4);
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geo.userData = { velocities: velocities };
+            const mat = new THREE.PointsMaterial({ size: 2.5, color: 0xAAAAFF, map: textures.snow, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false });
+            scene.add(new THREE.Points(geo, mat)); return scene.children[scene.children.length-1];
+        }
+
+        function createPhotos() {
+            const aspect = 16/9; 
+            const geo = new THREE.PlaneGeometry(12, 12/aspect);
+            const borderGeo = new THREE.PlaneGeometry(12.125, 12/aspect + 0.125); 
+            const borderMat = new THREE.MeshBasicMaterial({ color: 0xDAA520 }); 
+            
+            for(let i=0; i < photoFiles.length; i++) {
+                const mat = new THREE.MeshBasicMaterial({ map: photoTextures[i], side: THREE.DoubleSide, transparent: true, toneMapped: false });
+                const mesh = new THREE.Mesh(geo, mat);
+                const border = new THREE.Mesh(borderGeo, borderMat); border.position.z = -0.02; mesh.add(border);
+                mesh.visible = false; mesh.scale.set(0,0,0); scene.add(mesh); photoMeshes.push(mesh);
+            }
+        }
+
+        function createDecorations() {
+            const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.font = '900 italic 100px "Times New Roman"'; ctx.fillStyle = '#FFD700'; ctx.textAlign = 'center';
+            ctx.shadowColor = "#FFAA00"; ctx.shadowBlur = 40; ctx.fillText("MERRY CHRISTMAS", 512, 130);
+            ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 3; ctx.strokeText("MERRY CHRISTMAS", 512, 130);
+            const titleMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, blending: THREE.AdditiveBlending });
+            titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(65, 16), titleMat);
+            titleMesh.position.set(0, 60, 0); scene.add(titleMesh);
+
+            starMesh = new THREE.Group();
+            const coreGeo = new THREE.IcosahedronGeometry(2.5, 0);
+            const coreMat = new THREE.MeshBasicMaterial({ color: 0xFFFFFF, blending: THREE.AdditiveBlending });
+            const core = new THREE.Mesh(coreGeo, coreMat);
+            starMesh.add(core);
+
+            const spikeGeo = new THREE.ConeGeometry(0.5, 10, 4); 
+            const spikeMat = new THREE.MeshBasicMaterial({ color: 0xFFD700, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending });
+            const spikesGroup = new THREE.Group();
+            const rayGeo = new THREE.OctahedronGeometry(1, 0);
+            const ray1 = new THREE.Mesh(rayGeo, spikeMat); ray1.scale.set(0.3, 8, 0.3); 
+            const ray2 = new THREE.Mesh(rayGeo, spikeMat); ray2.scale.set(8, 0.3, 0.3); 
+            const ray3 = new THREE.Mesh(rayGeo, spikeMat); ray3.scale.set(0.3, 0.3, 8); 
+            const ray4 = new THREE.Mesh(rayGeo, spikeMat); ray4.scale.set(0.2, 5, 0.2); ray4.rotation.z = Math.PI/4;
+            const ray5 = new THREE.Mesh(rayGeo, spikeMat); ray5.scale.set(0.2, 5, 0.2); ray5.rotation.z = -Math.PI/4;
+            spikesGroup.add(ray1, ray2, ray3, ray4, ray5);
+            starMesh.add(spikesGroup);
+
+            const glowMat = new THREE.SpriteMaterial({ map: textures.starGlow, color: 0xFFAA00, transparent: true, blending: THREE.AdditiveBlending, opacity: 0.6 });
+            const glow = new THREE.Sprite(glowMat);
+            glow.scale.set(30, 30, 1);
+            starMesh.add(glow);
+
+            starMesh.userData = { core: core, spikes: spikesGroup, glow: glow };
+            starMesh.position.set(0, CONFIG.treeHeight/2 + 3, 0); 
+            scene.add(starMesh);
+
+            const lCanvas = document.createElement('canvas'); lCanvas.width = 1024; lCanvas.height = 256;
+            const lCtx = lCanvas.getContext('2d');
+            lCtx.font = 'bold 110px "Segoe UI", sans-serif'; lCtx.fillStyle = '#FF69B4'; lCtx.textAlign = 'center';
+            lCtx.shadowColor = "#FF1493"; lCtx.shadowBlur = 50; lCtx.fillText("ANH IU CÚN ❤️", 512, 130);
+            loveMesh = new THREE.Mesh(new THREE.PlaneGeometry(75, 19), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(lCanvas), transparent: true, blending: THREE.AdditiveBlending }));
+            loveMesh.position.set(0, -20, 25); loveMesh.visible = false; scene.add(loveMesh);
+        }
+
+        function updateParticleGroup(group, targetState, speed, currentRotationY, time) {
+            const positions = group.geometry.attributes.position.array;
+            const sizes = group.geometry.attributes.size.array;
+            const colors = group.geometry.attributes.color.array;
+            
+            const { twinkles, driftOffsets, driftSpeeds, baseColor, baseSize, type } = group.geometry.userData;
+            const targetKey = (targetState === 'TREE') ? 'tree' : (targetState === 'HEART' ? 'heart' : 'explode');
+            const targets = group.geometry.userData[(targetState === 'PHOTO') ? 'explode' : targetKey];
+            const finalSpeed = (targetState === 'TREE') ? speed * 1.2 : speed;
+
+            // Màu cho Heart (Giữ nguyên hiệu ứng Sophisticated Heart)
+            const heartBottomColor = new THREE.Color(0x8B0000); 
+            const heartTopColor = new THREE.Color(0xFF1493);    
+            const heartSparkleColor = new THREE.Color(0xFFD700);
+
+            for(let i=0; i<positions.length; i++) {
+                let targetX = targets[i*3], targetY = targets[i*3+1], targetZ = targets[i*3+2];
+                
+                if (targetState === 'TREE') {
+                    const driftAmp = 1.2; const dSpeed = driftSpeeds[i] * time; const dOff = driftOffsets;
+                    targetX += Math.sin(dSpeed + dOff[i*3]) * driftAmp;
+                    targetY += Math.cos(dSpeed * 0.7 + dOff[i*3+1]) * driftAmp * 0.5;
+                    targetZ += Math.sin(dSpeed * 1.3 + dOff[i*3+2]) * driftAmp;
+                }
+
+                positions[i*3] += (targetX - positions[i*3]) * finalSpeed;
+                positions[i*3+1] += (targetY - positions[i*3+1]) * finalSpeed;
+                positions[i*3+2] += (targetZ - positions[i*3+2]) * finalSpeed;
+            }
+            group.geometry.attributes.position.needsUpdate = true;
+            
+            if (targetState === 'TREE') group.rotation.y += 0.002; 
+            else if (targetState === 'EXPLODE' || targetState === 'PHOTO') group.rotation.y += (currentRotationY - group.rotation.y) * 0.1; 
+            else group.rotation.y += (0 - group.rotation.y) * 0.1;
+
+            const count = positions.length / 3;
+            
+            if (targetState === 'HEART') {
+                const breath = Math.sin(time * 3) * 0.05 + 1.05; 
+                group.scale.set(breath, breath, breath);
+            } else {
+                group.scale.set(1, 1, 1);
+            }
+
+            for(let i=0; i<count; i++) {
+                let r, g, b, currentSize;
+
+                if (targetState === 'HEART') {
+                    const yVal = targets[i*3+1]; 
+                    let normalizedY = (yVal + 20) / 40; 
+                    normalizedY = Math.max(0, Math.min(1, normalizedY));
+                    
+                    let finalColor = heartBottomColor.clone().lerp(heartTopColor, normalizedY);
+                    
+                    let sparkle = Math.sin(time * 5 + twinkles[i]);
+                    if (sparkle > 0.5) {
+                        finalColor.lerp(heartSparkleColor, (sparkle - 0.5));
+                        currentSize = baseSize * 1.5;
+                    } else {
+                        currentSize = baseSize * 0.8;
+                    }
+                    
+                    r = finalColor.r; g = finalColor.g; b = finalColor.b;
+                
+                } else {
+                    let flicker, brightness;
+                    if(targetState === 'TREE') {
+                        flicker = Math.pow((Math.sin(time * 3 + twinkles[i]) + 1) / 2, 8);
+                        if(type === 'green') {
+                            brightness = 0.4 + 1.0 * flicker; currentSize = baseSize * (0.8 + 0.5 * flicker);
+                            r = baseColor.r * brightness * 0.5 + flicker * 0.1; 
+                            g = baseColor.g * brightness + flicker * 0.4; 
+                            b = baseColor.b * brightness + flicker * 0.5; 
+                        } else {
+                            flicker = Math.pow((Math.sin(time * 2.5 + twinkles[i]) + 1) / 2, 4);
+                            brightness = 0.5 + 1.3 * flicker; currentSize = baseSize * (0.8 + 0.7 * flicker);
+                            r = baseColor.r * brightness; 
+                            g = baseColor.g * brightness + flicker * 0.6; 
+                            b = baseColor.b * brightness * 0.3; 
+                        }
+                    } else {
+                        brightness = 0.9 + 0.1 * Math.sin(time * 2 + twinkles[i]); currentSize = baseSize;
+                        r = baseColor.r * brightness; g = baseColor.g * brightness; b = baseColor.b * brightness;
+                    }
+                }
+                
+                colors[i*3] = r; colors[i*3+1] = g; colors[i*3+2] = b;
+                sizes[i] = currentSize;
+            }
+            group.geometry.attributes.size.needsUpdate = true; group.geometry.attributes.color.needsUpdate = true;
+        }
+
+        function updateSnow() {
+            const pos = groupSnow.geometry.attributes.position.array;
+            const vel = groupSnow.geometry.userData.velocities;
+            for(let i=0; i<CONFIG.snowCount; i++) {
+                pos[i*3+1] -= vel[i]; if(pos[i*3+1] < -150) pos[i*3+1] = 150; 
+                pos[i*3] += Math.sin(Date.now()*0.001 + i * 0.1)*0.3;
+                pos[i*3+2] += Math.cos(Date.now()*0.0015 + i * 0.1)*0.3;
+            }
+            groupSnow.geometry.attributes.position.needsUpdate = true;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = Date.now() * 0.001;
+            const moveSpeed = 0.08;
+
+            if (state === 'EXPLODE') {
+                let delta = (handX - 0.5); if (Math.abs(delta) > 0.05) targetRotY += delta * 0.12; 
+            }
+            
+            updateParticleGroup(groupGreen, state, moveSpeed, targetRotY, time);
+            updateParticleGroup(groupRed, state, moveSpeed, targetRotY, time);
+            updateSnow();
+
+            if (state === 'TREE') {
+                titleMesh.visible = true; starMesh.visible = true; loveMesh.visible = false;
+                titleMesh.scale.lerp(new THREE.Vector3(1,1,1), 0.1);
+                
+                const sd = starMesh.userData;
+                if(sd.spikes) {
+                    sd.spikes.rotation.y = time * 0.2; 
+                    sd.spikes.rotation.z = Math.sin(time * 0.5) * 0.1;
+                    const corePulse = 1 + Math.sin(time * 3) * 0.1; 
+                    sd.core.scale.set(corePulse, corePulse, corePulse); 
+                    const glowPulse = 1 + Math.sin(time * 2) * 0.05;
+                    sd.glow.scale.set(30 * glowPulse, 30 * glowPulse, 1);
+                }
+                
+                starMesh.position.y = CONFIG.treeHeight/2 + 3 + Math.sin(time*1.2)*1.0;
+
+                const treeBob = Math.sin(time * 1.2) * 2.5;
+                groupGreen.position.y = treeBob; groupRed.position.y = treeBob; 
+                photoMeshes.forEach(m => { m.scale.set(0,0,0); m.visible = false; });
+                targetRotY = 0;
+            } else if (state === 'HEART') {
+                titleMesh.visible = false; starMesh.visible = false; loveMesh.visible = true;
+                photoMeshes.forEach(m => m.visible = false);
+                loveMesh.scale.lerp(new THREE.Vector3(1,1,1), 0.1);
+                groupGreen.position.y = 0; groupRed.position.y = 0; 
+            } else if (state === 'EXPLODE') {
+                titleMesh.visible = false; starMesh.visible = false; loveMesh.visible = false;
+                groupGreen.position.y = 0; groupRed.position.y = 0; 
+                
+                const baseAngle = groupGreen.rotation.y; 
+                const angleStep = (Math.PI * 2) / photoFiles.length; 
+                let bestIdx = 0; let maxZ = -999;
+                
+                photoMeshes.forEach((mesh, i) => {
+                    mesh.visible = true;
+                    const angle = baseAngle + i * angleStep;
+
+                    const yOffset = Math.sin(time * 2 + i * 1.5) * 4 + Math.cos(time * 3.2 + i * 0.5) * 3;
+                    const rVariance = CONFIG.photoOrbitRadius + Math.sin(time * 1.8 + i) * 3;
+
+                    mesh.position.lerp(new THREE.Vector3(
+                        Math.sin(angle) * rVariance,
+                        yOffset, 
+                        Math.cos(angle) * rVariance
+                    ), 0.1);
+
+                    mesh.lookAt(camera.position); 
+                    mesh.rotation.z += Math.sin(time * 2.5 + i * 0.3) * 0.2; 
+                    mesh.rotation.x += Math.cos(time * 3 + i * 0.5) * 0.1; 
+
+                    if (mesh.position.z > maxZ) { maxZ = mesh.position.z; bestIdx = i; }
+                    
+                    let distScale = Math.max(0.4, 1 - Math.abs(mesh.position.z - 30)/60);
+                    distScale *= 1.8; 
+
+                    mesh.scale.lerp(new THREE.Vector3(distScale, distScale, distScale), 0.1);
+                    mesh.material.opacity = distScale; 
+                });
+                selectedIndex = bestIdx;
+            } else if (state === 'PHOTO') {
+                loveMesh.visible = false;
+                photoMeshes.forEach((mesh, i) => {
+                    if (i === selectedIndex) {
+                        mesh.visible = true; mesh.material.opacity = 1.0; 
+                        const targetZ = 50; 
+                        mesh.position.lerp(new THREE.Vector3(0, 0, targetZ), 0.1);
+                        mesh.lookAt(camera.position); mesh.rotation.z = 0;
+                        const dist = camera.position.z - targetZ;
+                        const vFOV = THREE.Math.degToRad(camera.fov); 
+                        const visibleHeight = 2 * Math.tan(vFOV / 2) * dist;
+                        const visibleWidth = visibleHeight * camera.aspect;
+                        const meshBaseWidth = 12; const meshBaseHeight = 12 / (16/9);
+                        const scaleX = (visibleWidth * 0.85) / meshBaseWidth;
+                        const scaleY = (visibleHeight * 0.85) / meshBaseHeight;
+                        const finalScale = Math.min(scaleX, scaleY);
+                        mesh.scale.lerp(new THREE.Vector3(finalScale, finalScale, finalScale), 0.1);
+                    } else {
+                        mesh.scale.lerp(new THREE.Vector3(0,0,0), 0.2);
+                    }
+                });
+            }
+            renderer.render(scene, camera);
+        }
+
+        function startSystem() {
+            document.getElementById('btnStart').style.display = 'none';
+            bgMusic.play().catch(e => console.log("Cần tương tác để phát nhạc"));
+            init3D();
+            const video = document.getElementsByClassName('input_video')[0];
+            const canvas = document.getElementById('camera-preview');
+            const ctx = canvas.getContext('2d');
+            
+            const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+            hands.setOptions({ 
+                maxNumHands: 2, 
+                modelComplexity: 0, 
+                minDetectionConfidence: 0.5, 
+                minTrackingConfidence: 0.5 
+            });
+
+            hands.onResults(results => {
+                ctx.clearRect(0,0,canvas.width,canvas.height); ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+                if (results.multiHandLandmarks.length === 2) {
+                    const h1 = results.multiHandLandmarks[0]; const h2 = results.multiHandLandmarks[1];
+                    if (Math.hypot(h1[8].x - h2[8].x, h1[8].y - h2[8].y) < 0.1) { state = 'HEART'; return; }
+                }
+                if(results.multiHandLandmarks.length > 0) {
+                    const lm = results.multiHandLandmarks[0]; handX = lm[9].x; 
+                    const tips = [8,12,16,20], wrist = lm[0];
+                    let openDist = 0; tips.forEach(i => openDist += Math.hypot(lm[i].x-wrist.x, lm[i].y-wrist.y));
+                    if ((openDist/4) < 0.22) state = 'TREE'; 
+                    
+                    else if (Math.hypot(lm[4].x-lm[8].x, lm[4].y-lm[8].y) < 0.07) {
+                        state = 'PHOTO'; 
+                    }
+                    else state = 'EXPLODE'; 
+                }
+            });
+            const cameraUtils = new Camera(video, { onFrame: async () => { await hands.send({image: video}); }, width: 160, height: 120 });
+            cameraUtils.start();
+        }
+
+        window.addEventListener('resize', () => {
+            if(camera) { camera.aspect = window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); }
+        });
+    </script>
+</body>
+</html>
